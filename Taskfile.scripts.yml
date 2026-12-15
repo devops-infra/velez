@@ -145,14 +145,6 @@ tasks:
           exit 0
         fi
 
-        latest_feed="$(curl -fsSL https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/latest-releases.yaml)"
-        latest_alpine="$(printf '%s\n' "$latest_feed" | awk '/^  version:/ {print $2}' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)"
-        if [ -z "$latest_alpine" ]; then
-          echo "ERROR: Could not resolve latest Alpine release"
-          exit 1
-        fi
-        escaped_alpine="$(printf '%s' "$latest_alpine" | sed 's/\./\\\\./g')"
-
         found_refs=0
         while IFS= read -r file; do
           [ -n "$file" ] || continue
@@ -166,6 +158,22 @@ tasks:
           echo "INFO: No Alpine version references found in tracked source files; nothing to update"
           exit 0
         fi
+
+        if ! latest_alpine="$(docker buildx imagetools inspect --raw docker.io/library/alpine:latest | jq -er '
+          [.manifests[] | select(.platform.os == "linux" and (.platform.architecture == "amd64" or .platform.architecture == "arm64"))]
+          | select(([.[].platform.architecture] | unique) == ["amd64", "arm64"])
+          | [.[].annotations["org.opencontainers.image.version"]] | unique
+          | select(length == 1) | .[0] | strings | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))
+        ')"; then
+          echo "ERROR: Could not resolve one Alpine version for amd64 and arm64 from Docker Hub" >&2
+          exit 1
+        fi
+        if ! docker buildx imagetools inspect --raw "docker.io/library/alpine:$latest_alpine" |
+          jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | contains(["amd64", "arm64"])' >/dev/null; then
+          echo "ERROR: Alpine $latest_alpine is not available for both amd64 and arm64" >&2
+          exit 1
+        fi
+        escaped_alpine="$(printf '%s' "$latest_alpine" | sed 's/\./\\\\./g')"
 
         updated=0
         while IFS= read -r file; do
