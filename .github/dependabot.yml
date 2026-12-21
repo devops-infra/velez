@@ -5,7 +5,7 @@ updates:
     target-branch: master
     schedule:
       interval: weekly
-      day: wednesday
+      day: tuesday
       time: "05:00"
       timezone: "UTC"
     assignees:
@@ -14,26 +14,3 @@ updates:
       gha-all:
         patterns:
           - "*"
-
-  - package-ecosystem: pip
-    directory: "/"
-    target-branch: master
-    schedule:
-      interval: weekly
-      day: wednesday
-      time: "05:00"
-      timezone: "UTC"
-    assignees:
-      - ChristophShyper
-    groups:
-      pip-patch-minor:
-        patterns:
-          - "*"
-        update-types:
-          - minor
-          - patch
-      pip-major:
-        patterns:
-          - "*"
-        update-types:
-          - major
