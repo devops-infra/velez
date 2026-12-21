@@ -115,13 +115,54 @@ tasks:
           python -m pip install pylint
         fi
 
+        python -m pip check
         python -m pylint --rcfile .pylintrc ${files}
         echo "✅ pylint passed"
 
   dependency:update:
-    desc: Update repository dependencies not covered by Dependabot
+    desc: Update managed dependencies
     cmds:
       - task: alpine:update
+      - task: pip:update
+
+  pip:update:
+    desc: Update exact requirements pins to stable Python-compatible releases
+    cmds:
+      - |
+        set -euo pipefail
+        requirements=requirements.txt
+        python_version="$(sed -nE 's/^requires-python = ">=([0-9]+\.[0-9]+)"$/\1/p' pyproject.toml)"
+        printf '%s\n' "$python_version" | grep -Eq '^[0-9]+\.[0-9]+$'
+        candidate="$(mktemp)"
+        trap 'rm -f "$candidate"' EXIT
+        pin='^([A-Za-z0-9][A-Za-z0-9._-]*)==([0-9]+(\.[0-9]+)+)([[:space:]]*(#.*)?)$'
+        while IFS= read -r line || [ -n "$line" ]; do
+          if printf '%s\n' "$line" | grep -Eq '^[[:space:]]*(#.*)?$'; then
+            printf '%s\n' "$line" >> "$candidate"
+            continue
+          fi
+          if ! printf '%s\n' "$line" | grep -Eq "$pin"; then
+            echo "ERROR: Unsupported requirement in $requirements: $line" >&2
+            exit 1
+          fi
+          name="${line%%==*}"
+          current="$(printf '%s\n' "$line" | sed -E "s/$pin/\2/")"
+          suffix="${line#"$name==$current"}"
+          versions="$(python3 -m pip --isolated --disable-pip-version-check --no-cache-dir --retries 2 --timeout 15 \
+            index versions --index-url https://pypi.org/simple --python-version "$python_version" "$name")"
+          latest="$(printf '%s\n' "$versions" | sed -nE '1s/^[^ ]+ \(([0-9]+(\.[0-9]+)+)\)$/\1/p')"
+          if [ -z "$latest" ]; then
+            echo "ERROR: Could not resolve a stable version for $name on Python $python_version" >&2
+            exit 1
+          fi
+          if [ "$latest" != "$current" ] && [ "$(printf '%s\n' "$current" "$latest" | sort -V | tail -1)" = "$latest" ]; then
+            echo "UPDATE: $name $current -> $latest"
+          else
+            latest="$current"
+          fi
+          printf '%s==%s%s\n' "$name" "$latest" "$suffix" >> "$candidate"
+        done < "$requirements"
+        cmp -s "$requirements" "$candidate" || cp "$candidate" "$requirements"
 
 
   alpine:update:
